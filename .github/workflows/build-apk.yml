@@ -16,6 +16,11 @@ jobs:
         with:
           python-version: "3.11"
 
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
       - name: Patch main.py and make icon
         run: |
           pip install pillow
@@ -28,20 +33,27 @@ jobs:
           path: |
             .buildozer_global
             .buildozer
-          key: buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-v2-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Install Buildozer
         run: |
+          java -version
           sudo apt-get update
-          sudo apt-get install -y git zip unzip openjdk-17-jdk autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev ccache
+          sudo apt-get install -y git zip unzip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake libffi-dev libssl-dev ccache
           pip install --upgrade pip buildozer cython==0.29.36 virtualenv
-          python3 -c 'import re,inspect,pathlib,buildozer.targets.android as a; q=chr(34); p=pathlib.Path(inspect.getfile(a)); s=p.read_text(encoding="utf-8"); s2=re.sub(r"(startswith\(.build-tools;.\)):", r"\1 or "+q+"-rc"+q+" in line or "+q+"alpha"+q+" in line or "+q+"beta"+q+" in line:", s); s3=re.sub(r"build_tools_versions\.append\(parse\(version\)\)", "build_tools_versions.append(parse(version)) if not parse(version).is_prerelease else None", s2); p.write_text(s3, encoding="utf-8"); print("Patched buildozer:", s3!=s)'
+          python3 -c 'import re,inspect,pathlib,buildozer.targets.android as a; q=chr(34); p=pathlib.Path(inspect.getfile(a)); s=p.read_text(encoding="utf-8"); s2=re.sub(r"(startswith\(.build-tools;.\)):", r"\1 or "+q+"-rc"+q+" in line or "+q+"alpha"+q+" in line or "+q+"beta"+q+" in line:", s); s3=re.sub(r"return build_tools_versions\b", "return [v for v in build_tools_versions if str(v).startswith("+q+"34."+q+")] or [v for v in build_tools_versions if not v.is_prerelease]", s2); p.write_text(s3, encoding="utf-8"); print("Patched buildozer:", s3!=s)'
 
       - name: Build Debug APK
         run: |
           mkdir -p .buildozer_global
           export BUILDOZER_GLOBAL_DIR=$PWD/.buildozer_global
-          yes | buildozer -v android debug
+          set +o pipefail
+          yes | buildozer -v android debug 2>&1 | tee /tmp/buildozer.log
+          exit ${PIPESTATUS[1]}
+
+      - name: Show exact error
+        if: failure()
+        run: grep -B 50 -m 1 "Command failed:" /tmp/buildozer.log || tail -n 80 /tmp/buildozer.log
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
