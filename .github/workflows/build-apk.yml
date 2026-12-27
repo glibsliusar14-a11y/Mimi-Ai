@@ -1,0 +1,132 @@
+name: Build Mimi AI APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Ensure main.py has Android SSL certificates
+        run: |
+          python3 - <<'EOF'
+          import os, glob
+
+          if not os.path.exists("main.py"):
+              py_files = [f for f in glob.glob("*.py") if f.endswith(".py")]
+              if py_files:
+                  os.rename(py_files[0], "main.py")
+                  print(f"Renamed {py_files[0]} -> main.py")
+              else:
+                  raise FileNotFoundError("No .py file found!")
+
+          with open("main.py", "r", encoding="utf-8") as f:
+              code = f.read()
+
+          if "SSL_CERT_FILE" not in code:
+              patch = (
+                  "\n# Android HTTPS SSL certificates patch\n"
+                  "try:\n"
+                  "    import os\n"
+                  "    import certifi as _certifi\n"
+                  "    os.environ.setdefault('SSL_CERT_FILE', _certifi.where())\n"
+                  "    os.environ.setdefault('REQUESTS_CA_BUNDLE', _certifi.where())\n"
+                  "except Exception:\n"
+                  "    pass\n"
+              )
+              if "import traceback" in code:
+                  code = code.replace("import traceback", "import traceback" + patch, 1)
+              else:
+                  code = patch + code
+              with open("main.py", "w", encoding="utf-8") as f:
+                  f.write(code)
+              print("Patched main.py with certifi SSL config")
+          else:
+              print("main.py already patched")
+          EOF
+
+      - name: Generate icon.png and presplash.png
+        run: |
+          pip install pillow
+          python3 - <<'EOF'
+          import os, glob, shutil
+          from PIL import Image, ImageDraw, ImageOps
+
+          logo_path = "mimi_logo.jpg"
+          if not os.path.exists(logo_path):
+              candidates = [
+                  f for f in glob.glob("*.jpg") + glob.glob("*.jpeg") + glob.glob("*.png")
+                  if os.path.basename(f) not in ("icon.png", "presplash.png")
+              ]
+              if not candidates:
+                  raise FileNotFoundError("No image file found!")
+              shutil.copy(candidates[0], logo_path)
+              print(f"Copied {candidates[0]} -> {logo_path}")
+
+          img = Image.open(logo_path).convert("RGBA")
+          gray = img.convert("L")
+          mask_content = gray.point(lambda p: 255 if p < 245 else 0)
+          bbox = mask_content.getbbox()
+          if bbox:
+              img = img.crop(bbox)
+
+          def round_corners(im, size, radius):
+              fitted = ImageOps.fit(im, (size, size), Image.Resampling.LANCZOS)
+              alpha = Image.new("L", (size, size), 0)
+              draw = ImageDraw.Draw(alpha)
+              draw.rounded_rectangle((0, 0, size - 1, size - 1), radius=radius, fill=255)
+              fitted.putalpha(alpha)
+              return fitted
+
+          icon_bg = Image.new("RGBA", (512, 512), (16, 8, 5, 255))
+          icon_fg = round_corners(img, 512, radius=108)
+          icon_bg.alpha_composite(icon_fg)
+          icon_bg.convert("RGB").save("icon.png")
+
+          bg = Image.new("RGBA", (1080, 1920), (16, 8, 5, 255))
+          logo = round_corners(img, 460, radius=98)
+          bg.alpha_composite(logo, ((1080 - 460) // 2, (1920 - 460) // 2))
+          bg.convert("RGB").save("presplash.png")
+          print("Generated icon.png and presplash.png")
+          EOF
+
+      - name: Cache Buildozer directory
+        uses: actions/cache@v4
+        with:
+          path: |
+            .buildozer_global
+            .buildozer
+          key: buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+
+- name: Install Buildozer dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            git zip unzip openjdk-17-jdk autoconf libtool pkg-config \
+            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 cmake \
+            libffi-dev libssl-dev ccache
+          pip install --upgrade pip buildozer cython==0.29.36 virtualenv
+
+      - name: Build Debug APK
+        run: |
+          mkdir -p .buildozer_global
+          export BUILDOZER_GLOBAL_DIR=$PWD/.buildozer_global
+          yes | buildozer -v android debug
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MimiAI-APK
+          path: bin/*.apk
+          if-no-files-found: error
