@@ -29,7 +29,7 @@ android.accept_sdk_license = True
 android.allow_backup = True
 android.numeric_version = 15
 
-p4a.branch = master
+p4a.branch = v2024.01.21
 
 [buildozer]
 log_level = 2
