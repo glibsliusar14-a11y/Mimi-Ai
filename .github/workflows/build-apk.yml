@@ -33,7 +33,8 @@ jobs:
           path: |
             .buildozer_global
             .buildozer
-          key: buildozer-v2-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+            ~/.buildozer
+          key: buildozer-v3-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
 
       - name: Install Buildozer
         run: |
